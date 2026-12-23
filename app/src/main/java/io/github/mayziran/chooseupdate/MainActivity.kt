@@ -93,6 +93,7 @@ class MainActivity : Activity() {
     private var playRegion = PlayRegions.system
     private var backupTreeUri: Uri? = null
     private var backupTreeName: String? = null
+    private val resolvedLabels = HashMap<String, String?>()
     @Volatile
     private var statusMessage: String? = null
     private var statusLine: TextView? = null
@@ -935,7 +936,14 @@ class MainActivity : Activity() {
     private fun labelFor(packageName: String): String =
         commonApps.firstOrNull { it.packageName == packageName }?.label
             ?: installedCache?.firstOrNull { it.packageName == packageName }?.label
+            ?: resolvedLabels.getOrPut(packageName) { resolveLabel(packageName) }
             ?: packageName
+
+    private fun resolveLabel(packageName: String): String? = runCatching {
+        packageManager.getApplicationLabel(
+            packageManager.getApplicationInfo(packageName, 0),
+        ).toString()
+    }.getOrNull()
 
     private fun showAddDialog(list: HideList) {
         val dialog = Dialog(this)
@@ -1418,29 +1426,172 @@ class MainActivity : Activity() {
             Toast.makeText(this, "目录里没有 ChooseUpdate 备份", Toast.LENGTH_SHORT).show()
             return
         }
-        val labels = files.map { "${it.name}\n${formatTime(it.modifiedAt)}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("选择备份")
-            .setItems(labels) { _, which ->
-                val entry = files[which]
-                val restored = runCatching {
-                    ConfigStore.parse(ConfigBackup.read(this, entry.uri))
-                }.getOrElse {
-                    Toast.makeText(
-                        this,
-                        "还原失败：${it.message ?: "文件无法解析"}",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                    return@setItems
+        val deleted = HashSet<String>()
+        val entries = files.map { file ->
+            BackupEntry(file = file, loading = true)
+        }.toMutableList()
+
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val sheet = card(24).apply { setPadding(dp(20), dp(18), dp(20), dp(20)) }
+        sheet.addView(text("选择备份", 17f, Palette.TEXT, true))
+        sheet.addView(
+            text("点击还原；长按删除备份文件。", 11f, Palette.FAINT).apply {
+                setPadding(0, dp(6), 0, 0)
+            },
+        )
+        val list = vertical()
+        val listScroll = ScrollView(this).apply {
+            addView(list)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(360),
+            )
+        }
+        sheet.addView(listScroll)
+        val close = primaryButton("关闭") { dialog.dismiss() }
+        sheet.addView(
+            close,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(14) },
+        )
+        dialog.setContentView(sheet)
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+        }
+
+        fun renderEntries() {
+            list.removeAllViews()
+            if (entries.isEmpty()) {
+                list.addView(text("目录里没有 ChooseUpdate 备份", 12f, Palette.FAINT))
+                return
+            }
+            entries.forEachIndexed { index, entry ->
+                val row = vertical().apply {
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    background = roundedBackground(Palette.SURFACE_2, 12)
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { restoreBackup(entry, dialog) }
+                    setOnLongClickListener {
+                        confirmDeleteBackup(entry) { removed ->
+                            if (removed) {
+                                deleted += entry.file.uri.toString()
+                                entries.remove(entry)
+                                renderEntries()
+                            }
+                        }
+                        true
+                    }
                 }
-                config = restored
-                dirty = true
-                loadCache()
-                refreshSaveButton()
-                val y = scroll.scrollY
-                render()
-                scroll.post { scroll.scrollTo(0, y) }
-                Toast.makeText(this, "已还原，点右上角保存修改", Toast.LENGTH_SHORT).show()
+                row.addView(text(entry.file.name, 12f, Palette.TEXT, true))
+                row.addView(
+                    text(
+                        backupSummary(entry),
+                        10f,
+                        when {
+                            entry.loading -> Palette.FAINT
+                            entry.config == null -> Palette.WARN
+                            else -> Palette.MUTED
+                        },
+                    ).apply { setPadding(0, dp(4), 0, 0) },
+                )
+                list.addView(row.margin(0, if (index == 0) 0 else dp(8), 0, 0))
+            }
+        }
+
+        renderEntries()
+        dialog.show()
+        Thread {
+            val loaded = files.map { file ->
+                val result = runCatching { ConfigStore.parse(ConfigBackup.read(this, file.uri)) }
+                BackupEntry(
+                    file = file,
+                    config = result.getOrNull(),
+                    error = result.exceptionOrNull()?.message,
+                    loading = false,
+                )
+            }
+            onUi {
+                if (!dialog.isShowing) return@onUi
+                entries.removeAll { it.loading }
+                entries.addAll(loaded.filter { it.file.uri.toString() !in deleted })
+                renderEntries()
+            }
+        }.start()
+    }
+
+    private data class BackupEntry(
+        val file: BackupFile,
+        val config: UpdateConfig? = null,
+        val error: String? = null,
+        val loading: Boolean = false,
+    )
+
+    private fun backupSummary(entry: BackupEntry): String {
+        if (entry.loading) return "读取中…"
+        val restored = entry.config
+            ?: return "无法解析：${entry.error ?: "格式不支持"}"
+        return buildString {
+            append(formatTime(entry.file.modifiedAt))
+            append(" · ")
+            append(restored.officialStore.shortLabel)
+            append(" · Play ")
+            append(restored.hiddenFromPlay.size)
+            append(" / 国内 ")
+            append(restored.hiddenFromDomestic.size)
+            append(" / 排除 ")
+            append(restored.excluded.size)
+        }
+    }
+
+    private fun restoreBackup(entry: BackupEntry, dialog: Dialog) {
+        if (entry.loading) {
+            Toast.makeText(this, "备份信息仍在读取，请稍候", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val restored = entry.config ?: run {
+            Toast.makeText(this, "无法解析：${entry.error ?: "格式不支持"}", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("还原备份")
+            .setMessage(
+                "${entry.file.name}\n${backupSummary(entry)}\n\n将覆盖当前未保存的配置。",
+            )
+            .setPositiveButton("还原") { _, _ -> applyRestore(restored, dialog) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun applyRestore(restored: UpdateConfig, dialog: Dialog) {
+        config = restored
+        dirty = true
+        loadCache()
+        refreshSaveButton()
+        val y = scroll.scrollY
+        render()
+        scroll.post { scroll.scrollTo(0, y) }
+        dialog.dismiss()
+        Toast.makeText(this, "已还原，点右上角保存修改", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun confirmDeleteBackup(entry: BackupEntry, onDone: (Boolean) -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle("删除备份")
+            .setMessage(entry.file.name)
+            .setPositiveButton("删除") { _, _ ->
+                val deleted = runCatching { ConfigBackup.delete(this, entry.file.uri) }
+                    .getOrDefault(false)
+                if (deleted) {
+                    Toast.makeText(this, "已删除备份", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "删除失败：目录不可写或文件已不存在", Toast.LENGTH_LONG).show()
+                }
+                onDone(deleted)
             }
             .setNegativeButton("取消", null)
             .show()

@@ -84,6 +84,9 @@ object ConfigBackup {
             it.readText()
         } ?: error("无法读取备份文件")
 
+    fun delete(context: Context, uri: Uri): Boolean =
+        DocumentsContract.deleteDocument(context.contentResolver, uri)
+
     fun directoryName(context: Context, treeUri: Uri): String {
         val document = DocumentsContract.buildDocumentUriUsingTree(
             treeUri,
