@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ChooseUpdate</string>
+    <string name="xposed_description">按名单隐藏 Play / OPPO / 小米商店的更新</string>
+    <string name="show_selected_apps">显示已在共有页设置的 App</string>
+</resources>
