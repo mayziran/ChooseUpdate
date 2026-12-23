@@ -1,6 +1,23 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
+
+val signingProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun signingValue(env: String, prop: String): String? =
+    (signingProps.getProperty(prop) ?: System.getenv(env))?.takeIf { it.isNotBlank() }
+
+val storePath = signingValue("KEYSTORE_PATH", "storeFile")
+val storePasswordValue = signingValue("KEYSTORE_PASSWORD", "storePassword")
+val keyAliasValue = signingValue("KEY_ALIAS", "keyAlias")
+val keyPasswordValue = signingValue("KEY_PASSWORD", "keyPassword")
+val hasSigning = listOf(storePath, storePasswordValue, keyAliasValue, keyPasswordValue)
+    .all { !it.isNullOrBlank() }
 
 android {
     namespace = "io.github.mayziran.chooseupdate"
@@ -18,9 +35,28 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        if (hasSigning) {
+            create("release") {
+                storeFile = rootProject.file(storePath!!)
+                storePassword = storePasswordValue
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            if (hasSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -29,7 +65,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
-
 
 dependencies {
     // Official modern Xposed API 102; supplied by LSPosed at runtime.
