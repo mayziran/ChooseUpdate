@@ -770,7 +770,7 @@ class MainActivity : Activity() {
             listSection(
                 HideList.PLAY,
                 "对 Play 隐藏",
-                "选了「官方」的应用会自动出现在这里。",
+                "选了「官方」的应用会自动出现在这里。红框为非共有 App，为手动添加。",
             ),
         )
         content.addView(space(12))
@@ -778,7 +778,7 @@ class MainActivity : Activity() {
             listSection(
                 HideList.DOMESTIC,
                 "对 ${config.officialStore.shortLabel} 隐藏",
-                "选了「Play」的应用会自动出现在这里。",
+                "选了「Play」的应用会自动出现在这里。红框为非共有 App，为手动添加。",
             ),
         )
         content.addView(space(12))
@@ -889,11 +889,6 @@ class MainActivity : Activity() {
             info.addView(text(packageName, 10f, Palette.FAINT).apply {
                 setPadding(0, dp(3), 0, 0)
             })
-            if (!common) {
-                info.addView(text("非共有 App · 仅手动隐藏", 10f, Palette.WARN, true).apply {
-                    setPadding(0, dp(4), 0, 0)
-                })
-            }
             row.addView(
                 appIcon(packageName, labelFor(packageName), 30)
                     .margin(0, 0, dp(9), 0),
@@ -977,10 +972,34 @@ class MainActivity : Activity() {
             addView(candidateList)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(340),
+                dp(300),
             )
         }
         sheet.addView(listScroll)
+
+        val selected = LinkedHashSet<String>()
+        val addButton = primaryButton("添加选中") {
+            if (selected.isEmpty()) return@primaryButton
+            selected.forEach { packageName ->
+                config = config.withHidden(list, packageName, true)
+            }
+            dirty = true
+            refreshSaveButton()
+            dialog.dismiss()
+            render()
+        }
+        sheet.addView(
+            addButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(12) },
+        )
+        fun refreshAddButton() {
+            addButton.text = if (selected.isEmpty()) "添加选中" else "添加选中 (${selected.size})"
+            addButton.alpha = if (selected.isEmpty()) 0.5f else 1f
+        }
+        refreshAddButton()
 
         fun renderCandidates() {
             candidateList.removeAllViews()
@@ -1021,15 +1040,20 @@ class MainActivity : Activity() {
                         .margin(0, 0, dp(8), 0),
                 )
                 row.addView(weighted(info, 1f))
-                row.addView(
-                    pill("添加", true) {
-                        config = config.withHidden(list, app.packageName, true)
-                        dirty = true
-                        refreshSaveButton()
-                        dialog.dismiss()
-                        render()
-                    },
-                )
+                val checkbox = CheckBox(this).apply {
+                    isChecked = app.packageName in selected
+                    buttonTintList = ColorStateList.valueOf(Palette.ACCENT)
+                    setPadding(0, 0, 0, 0)
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) {
+                            selected.add(app.packageName)
+                        } else {
+                            selected.remove(app.packageName)
+                        }
+                        refreshAddButton()
+                    }
+                }
+                row.addView(checkbox)
                 candidateList.addView(row)
             }
         }
