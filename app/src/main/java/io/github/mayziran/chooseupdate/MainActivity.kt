@@ -282,17 +282,35 @@ class MainActivity : Activity() {
 
         val actions = horizontal()
         actions.setPadding(0, dp(12), 0, 0)
-        val check = primaryButton(if (cache == null) "开始检测" else "检查更新") {
-            startDetection(full = cache == null)
+        val check = detectionButton(
+            if (cache == null) "开始检测" else "增量检测",
+            primary = true,
+        ) { startDetection(full = cache == null) }
+        val refresh = detectionButton("完整检测", primary = false) {
+            startDetection(full = true)
         }
-        val refresh = ghostButton("重新检测") { startDetection(full = true) }
         if (busy) {
             check.alpha = 0.5f
             refresh.alpha = 0.5f
         }
         actions.addView(check)
-        actions.addView(refresh.margin(dp(8), 0, 0, 0))
+        if (cache != null) {
+            actions.addView(refresh.margin(dp(8), 0, 0, 0))
+        }
         card.addView(actions)
+        card.addView(
+            text(
+                if (cache == null) {
+                    "首次检测会完整扫描 Play 和官方商店。"
+                } else {
+                    "增量检测只处理新装/卸载；完整检测刷新全部版本。"
+                },
+                10.5f,
+                Palette.MUTED,
+            ).apply {
+                setPadding(0, dp(8), 0, 0)
+            },
+        )
 
         statusLine = text(
             statusMessage ?: defaultStatus(),
@@ -675,6 +693,18 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(5), dp(10), dp(5))
         }
 
+    private fun detectionButton(value: String, primary: Boolean, onClick: () -> Unit): TextView {
+        val button = if (primary) primaryButton(value, onClick) else ghostButton(value, onClick)
+        button.textSize = 13f
+        button.setPadding(dp(12), dp(7), dp(12), dp(7))
+        button.layoutParams = LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f,
+        )
+        return button
+    }
+
     private fun appIcon(packageName: String, label: String, sizeDp: Int = 38): View {
         val icon = if (appIconCache.containsKey(packageName)) {
             appIconCache[packageName]
@@ -736,8 +766,6 @@ class MainActivity : Activity() {
     }
 
     private fun renderLists() {
-        content.addView(introCard())
-        content.addView(space(12))
         content.addView(
             listSection(
                 HideList.PLAY,
@@ -754,27 +782,31 @@ class MainActivity : Activity() {
             ),
         )
         content.addView(space(12))
-        content.addView(
-            text(
-                "两份名单就是模块实际使用的配置；两边都加 = 停更（两边都不更新）。",
-                11f,
-                Palette.FAINT,
-            ).apply { setPadding(dp(4), 0, dp(4), 0) },
-        )
+        content.addView(cleanupCard())
+        content.addView(space(12))
+        content.addView(listsInfoCard())
     }
 
-    private fun introCard(): LinearLayout = card(19).apply {
-        addView(text("两份名单，模块只读这个", 15f, Palette.TEXT, true))
+    private fun cleanupCard(): LinearLayout = card(19).apply {
         addView(
             text(
-                "在共有应用里选「Play」→ 自动加入对国内商店隐藏；选「官方」→ 自动加入对 Play 隐藏。也可以在这里手动补充其他 App。",
+                "卸载 App 不会自动删除规则，这里只清理已不存在的包名。",
                 12f,
                 Palette.MUTED,
-            ).apply { setPadding(0, dp(8), 0, 0) },
+            ),
         )
+        val actionRow = horizontal().apply { setPadding(0, dp(12), 0, 0) }
+        actionRow.addView(pill("清理已卸载应用规则", false) { cleanupUninstalledRules() })
+        addView(actionRow)
+    }
+
+    private fun listsInfoCard(): LinearLayout = card(19).apply {
         addView(
-            ghostButton("清理已卸载应用规则") { cleanupUninstalledRules() }
-                .margin(0, dp(14), 0, 0),
+            text(
+                "这两份名单就是模块实际使用的配置。在共有应用里选「Play」会自动加入对国内商店隐藏，选「官方」会自动加入对 Play 隐藏；也可以在这里手动补充其他 App。两边都加 = 停更。",
+                12f,
+                Palette.MUTED,
+            ),
         )
     }
 
@@ -782,10 +814,13 @@ class MainActivity : Activity() {
         if (busy) return
         val installed = InstalledApps.load(this, includeSystem = true)
             .mapTo(HashSet()) { it.packageName }
-        val removed = (config.hiddenFromPlay + config.hiddenFromDomestic + config.excluded)
-            .count { it !in installed }
+        val removed = listOf(
+            config.hiddenFromPlay,
+            config.hiddenFromDomestic,
+            config.excluded,
+        ).sumOf { packages -> packages.count { it !in installed } }
         if (removed == 0) {
-            Toast.makeText(this, "没有已卸载应用的规则", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "没有残留规则", Toast.LENGTH_SHORT).show()
             return
         }
         config = config.removeUninstalled(installed)
@@ -796,7 +831,7 @@ class MainActivity : Activity() {
         scroll.post { scroll.scrollTo(0, y) }
         Toast.makeText(
             this,
-            "已清理 $removed 条已卸载规则，点右上角保存修改",
+            "已清理 $removed 条残留规则，点右上角保存修改",
             Toast.LENGTH_SHORT,
         ).show()
     }
@@ -1092,7 +1127,7 @@ class MainActivity : Activity() {
         regionInfo.addView(text(playRegion.label, 15f, Palette.TEXT, true))
         regionInfo.addView(
             text(
-                "只改 locale 的国家，语言跟随系统，与 Aurora Store 默认一致；切换后点击「重新检测」刷新版本。",
+                "只改 locale 的国家，语言跟随系统，与 Aurora Store 默认一致；切换后点击「完整检测」刷新版本。",
                 12f,
                 Palette.MUTED,
             ).apply { setPadding(0, dp(6), 0, 0) },
@@ -1124,7 +1159,7 @@ class MainActivity : Activity() {
         scopeCard.addView(systemToggle)
         scopeCard.addView(
             text(
-                "默认排除系统应用；打开后重新检测 / 检查更新才会把系统应用纳入。",
+                "默认排除系统应用；打开后完整检测 / 增量检测才会把系统应用纳入。",
                 12f,
                 Palette.MUTED,
             ).apply { setPadding(0, dp(6), 0, 0) },
@@ -1196,13 +1231,21 @@ class MainActivity : Activity() {
         dataCard.addView(infoRow("上次保存", formatTime(config.savedAt)))
         dataCard.addView(infoRow("国内商店", config.officialStore.label))
         dataCard.addView(
-            text("检查更新只联网查新装应用；全量重新检测会刷新商店版本与上架变化。", 11f, Palette.FAINT).apply {
+            text("增量检测只处理新装/卸载，不刷新已有应用的商店版本；完整检测会刷新商店版本与上架变化。", 11f, Palette.FAINT).apply {
                 setPadding(0, dp(10), 0, 0)
             },
         )
         val dataActions = horizontal().apply { setPadding(0, dp(14), 0, 0) }
-        dataActions.addView(ghostButton("检查更新") { startDetection(false) })
-        dataActions.addView(ghostButton("全量重新检测") { startDetection(true) }.margin(dp(8), 0, 0, 0))
+        dataActions.addView(
+            ghostButton(if (cache == null) "开始检测" else "增量检测") {
+                startDetection(false)
+            },
+        )
+        if (cache != null) {
+            dataActions.addView(
+                ghostButton("完整检测") { startDetection(true) }.margin(dp(8), 0, 0, 0),
+            )
+        }
         dataCard.addView(dataActions)
         content.addView(dataCard)
 
