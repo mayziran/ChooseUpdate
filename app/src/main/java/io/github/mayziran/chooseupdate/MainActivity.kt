@@ -63,6 +63,12 @@ private data class ScanOutcome(
     val removedCount: Int = 0,
 )
 
+private data class PlayCheck(
+    val apps: List<CachedApp>,
+    val failures: Int,
+    val failedPackages: Set<String>,
+)
+
 class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var content: LinearLayout
@@ -121,7 +127,7 @@ class MainActivity : Activity() {
         render()
     }
 
-    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQ_BACKUP_DIR || resultCode != RESULT_OK) return
@@ -1681,7 +1687,7 @@ class MainActivity : Activity() {
             try {
                 val existing = CacheStore.load(this, activeStore.prefValue)
                 val result = if (full || existing == null) {
-                    fullScan(activeStore)
+                    fullScan(activeStore, existing)
                 } else {
                     incrementalScan(activeStore, existing)
                 }
@@ -1713,25 +1719,37 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun fullScan(store: OfficialStore): ScanOutcome {
+    private fun fullScan(store: OfficialStore, previous: StoreCache?): ScanOutcome {
         val scanStartedAt = System.currentTimeMillis()
         val installed = InstalledApps.load(this, includeSystemApps)
         setStatus("已安装 ${installed.size} 个，查询 ${store.label}…")
         val storeApps = checkStore(store, installed)
         setStatus("${store.label} 识别 ${storeApps.size} 个，检查 Google Play…")
         setProgress(0, storeApps.size.coerceAtLeast(1))
-        val (apps, failures) = checkPlay(installed, storeApps)
+        val check = checkPlay(installed, storeApps)
+        val apps = check.apps.toMutableList()
+        if (check.failedPackages.isNotEmpty() && previous != null) {
+            val known = apps.mapTo(HashSet()) { it.packageName }
+            val cached = previous.apps.associateBy { it.packageName }
+            for (packageName in check.failedPackages) {
+                if (packageName in known) continue
+                cached[packageName]?.let(apps::add)
+            }
+            apps.sortBy { it.label.lowercase() }
+        }
         val cache = StoreCache(
             timestamp = scanStartedAt,
             storeCount = storeApps.size,
-            scanned = installed.map { it.packageName }.toMutableSet(),
-            apps = apps.toMutableList(),
+            scanned = installed.map { it.packageName }
+                .filterNot { it in check.failedPackages }
+                .toMutableSet(),
+            apps = apps,
         )
         val statusText = buildString {
             append("已安装 ").append(installed.size)
             append(" · ").append(store.label).append(" 识别 ").append(storeApps.size)
             append(" · 两边都有 ").append(apps.size)
-            if (failures > 0) append(" · Play 失败 ").append(failures)
+            if (check.failures > 0) append(" · Play 失败 ").append(check.failures)
         }
         return ScanOutcome(
             cache = cache,
@@ -1786,9 +1804,10 @@ class MainActivity : Activity() {
         val storeApps = checkStore(store, candidates)
         setStatus("${store.label} 识别 ${storeApps.size} 个，检查 Google Play…")
         setProgress(0, storeApps.size.coerceAtLeast(1))
-        val (apps, failures) = checkPlay(installed, storeApps)
-        cache.scanned.addAll(newPackages)
-        cache.apps.addAll(apps)
+        val check = checkPlay(installed, storeApps)
+        // Leave failed packages out of scanned so the next incremental scan retries them.
+        cache.scanned.addAll(newPackages - check.failedPackages)
+        cache.apps.addAll(check.apps)
         cache.apps.sortBy { it.label.lowercase() }
         cache.timestamp = scanStartedAt
         val statusText = buildString {
@@ -1798,7 +1817,7 @@ class MainActivity : Activity() {
             if (removed.isNotEmpty()) {
                 append(" · 已移除 ").append(removed.size).append(" 个已卸载")
             }
-            if (failures > 0) append(" · Play 失败 ").append(failures)
+            if (check.failures > 0) append(" · Play 失败 ").append(check.failures)
         }
         return ScanOutcome(
             cache = cache,
@@ -1816,7 +1835,7 @@ class MainActivity : Activity() {
     private fun checkPlay(
         installed: List<InstalledApp>,
         storeApps: List<StoreApp>,
-    ): Pair<List<CachedApp>, Int> {
+    ): PlayCheck {
         val installedByPackage = installed.associateBy { it.packageName }
         val packages = storeApps.map { it.packageName }
         val batch = PlayClient.checkMany(packages, playRegion.locale(), applicationContext) { done ->
@@ -1840,7 +1859,7 @@ class MainActivity : Activity() {
                 )
             }
             .sortedBy { it.label.lowercase() }
-        return apps to batch.failures
+        return PlayCheck(apps, batch.failures, batch.failedPackages)
     }
 
     private fun setStatus(message: String) {

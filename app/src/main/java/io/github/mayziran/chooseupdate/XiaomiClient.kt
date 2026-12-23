@@ -289,20 +289,24 @@ object XiaomiClient {
 
     private fun post(body: String): String {
         val connection = URL(UPDATE).openConnection() as HttpURLConnection
-        connection.requestMethod = "POST"
-        connection.connectTimeout = 20_000
-        connection.readTimeout = 60_000
-        connection.doOutput = true
-        connection.setRequestProperty("User-Agent", USER_AGENT)
-        connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-        connection.outputStream.use { it.write(body.toByteArray()) }
-        val code = connection.responseCode
-        val raw = (if (code in 200..299) connection.inputStream else connection.errorStream)
-            ?.use { it.readBytes() } ?: ByteArray(0)
-        if (code !in 200..299) {
-            throw IllegalStateException("Xiaomi HTTP $code: ${raw.decodeToString().take(300)}")
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 60_000
+            connection.doOutput = true
+            connection.setRequestProperty("User-Agent", USER_AGENT)
+            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            connection.outputStream.use { it.write(body.toByteArray()) }
+            val code = connection.responseCode
+            val raw = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.use { it.readBytes() } ?: ByteArray(0)
+            if (code !in 200..299) {
+                throw IllegalStateException("Xiaomi HTTP $code: ${raw.decodeToString().take(300)}")
+            }
+            return raw.decodeToString()
+        } finally {
+            connection.disconnect()
         }
-        return raw.decodeToString()
     }
 
     private fun parse(jsonText: String, merged: MutableMap<String, StoreApp>) {

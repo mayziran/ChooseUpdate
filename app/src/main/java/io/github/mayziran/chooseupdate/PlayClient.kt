@@ -23,6 +23,7 @@ data class PlayResult(
 data class PlayBatch(
     val results: Map<String, PlayResult>,
     val failures: Int,
+    val failedPackages: Set<String> = emptySet(),
 )
 
 object PlayClient {
@@ -98,17 +99,32 @@ object PlayClient {
     ): PlayBatch {
         val valid = packageNames.distinct().filter { PACKAGE_NAME.matches(it) }
         if (valid.isEmpty()) return PlayBatch(emptyMap(), 0)
-        val play = client(region, context)
+        var play = client(region, context)
 
         val results = LinkedHashMap<String, PlayResult>()
         var failures = 0
+        val failedPackages = LinkedHashSet<String>()
         var done = 0
+        var resetAttempted = false
         runBlocking {
             for (chunk in valid.chunked(PACKAGES_PER_BATCH)) {
                 val apps = try {
                     play.apps.details(chunk, FIELDS, emptyList())
                 } catch (_: Exception) {
                     failures += chunk.size
+                    failedPackages.addAll(chunk)
+                    if (!resetAttempted) {
+                        resetAttempted = true
+                        // A stale anonymous session can fail every remaining batch.
+                        // Rebuild once so later chunks get a fresh session.
+                        synchronized(PlayClient) {
+                            if (this@PlayClient.play === play) {
+                                this@PlayClient.play = null
+                                playRegion = null
+                            }
+                        }
+                        play = runCatching { client(region, context) }.getOrElse { play }
+                    }
                     emptyList()
                 }
                 for (app in apps) {
@@ -123,7 +139,7 @@ object PlayClient {
                 onProgress?.invoke(done)
             }
         }
-        return PlayBatch(results, failures)
+        return PlayBatch(results, failures, failedPackages)
     }
 
     private val PACKAGE_NAME = Regex("[A-Za-z0-9._]+")

@@ -209,29 +209,33 @@ object OppoClient {
 
     internal fun post(body: ByteArray, headers: Map<String, String>): ByteArray {
         val connection = URL(HOST + PATH).openConnection() as HttpURLConnection
-        connection.requestMethod = "POST"
-        connection.connectTimeout = 20_000
-        connection.readTimeout = 40_000
-        connection.doOutput = true
-        headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
-        connection.setRequestProperty("Accept-Encoding", "gzip")
-        connection.setRequestProperty("Content-Encoding", "gzip")
-        val gzipped = ByteArrayOutputStream().also { out ->
-            GZIPOutputStream(out).use { it.write(body) }
-        }.toByteArray()
-        connection.outputStream.use { it.write(gzipped) }
-        val code = connection.responseCode
-        val raw = (if (code in 200..299) connection.inputStream else connection.errorStream)
-            ?.use { it.readBytes() } ?: ByteArray(0)
-        val decoded = if (raw.size >= 2 && raw[0] == 0x1f.toByte() && raw[1] == 0x8b.toByte()) {
-            GZIPInputStream(raw.inputStream()).use { it.readBytes() }
-        } else {
-            raw
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 40_000
+            connection.doOutput = true
+            headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+            connection.setRequestProperty("Accept-Encoding", "gzip")
+            connection.setRequestProperty("Content-Encoding", "gzip")
+            val gzipped = ByteArrayOutputStream().also { out ->
+                GZIPOutputStream(out).use { it.write(body) }
+            }.toByteArray()
+            connection.outputStream.use { it.write(gzipped) }
+            val code = connection.responseCode
+            val raw = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.use { it.readBytes() } ?: ByteArray(0)
+            val decoded = if (raw.size >= 2 && raw[0] == 0x1f.toByte() && raw[1] == 0x8b.toByte()) {
+                GZIPInputStream(raw.inputStream()).use { it.readBytes() }
+            } else {
+                raw
+            }
+            if (code !in 200..299) {
+                throw IllegalStateException("OPPO HTTP $code: ${decoded.decodeToString().take(300)}")
+            }
+            return decoded
+        } finally {
+            connection.disconnect()
         }
-        if (code !in 200..299) {
-            throw IllegalStateException("OPPO HTTP $code: ${decoded.decodeToString().take(300)}")
-        }
-        return decoded
     }
 
     internal fun parseStoreApps(bytes: ByteArray): List<StoreApp> {
