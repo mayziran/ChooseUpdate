@@ -134,6 +134,28 @@ object ConfigStore {
 
     fun toJson(context: Context): String = load(context).toJson().toString()
 
+    fun parse(text: String): UpdateConfig {
+        val json = JSONObject(text)
+        val store = OfficialStore.fromPref(json.optString("officialStore"))
+            ?: error("备份文件缺少有效的国内商店")
+        return UpdateConfig(
+            officialStore = store,
+            hiddenFromPlay = json.optJSONArray("hiddenFromPlay").toStringSet(),
+            hiddenFromDomestic = json.optJSONArray("hiddenFromDomestic").toStringSet(),
+            savedAt = json.optLong("savedAt", 0L),
+            excluded = json.optJSONArray("excluded").toStringSet(),
+        )
+    }
+
+    private fun JSONArray?.toStringSet(): Set<String> {
+        if (this == null) return emptySet()
+        val result = LinkedHashSet<String>()
+        for (index in 0 until length()) {
+            optString(index).takeIf { it.isNotBlank() }?.let(result::add)
+        }
+        return result
+    }
+
     private fun migrate(
         context: Context,
         prefs: android.content.SharedPreferences,

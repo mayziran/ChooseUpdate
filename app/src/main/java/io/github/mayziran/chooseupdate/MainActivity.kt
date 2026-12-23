@@ -91,6 +91,8 @@ class MainActivity : Activity() {
     private var appSort = AppSort.NAME
     private var includeSystemApps = false
     private var playRegion = PlayRegions.system
+    private var backupTreeUri: Uri? = null
+    private var backupTreeName: String? = null
     @Volatile
     private var statusMessage: String? = null
     private var statusLine: TextView? = null
@@ -110,8 +112,28 @@ class MainActivity : Activity() {
             AppSort.valueOf(settings.getString("app_sort", AppSort.NAME.name).orEmpty())
         }.getOrDefault(AppSort.NAME)
         playRegion = PlayRegionStore.load(this)
+        backupTreeUri = settings.getString("backup_tree_uri", null)
+            ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        backupTreeName = settings.getString("backup_tree_name", null)
         loadCache()
         buildUi()
+        render()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_BACKUP_DIR || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
+        backupTreeUri = uri
+        backupTreeName = runCatching { ConfigBackup.directoryName(this, uri) }.getOrNull()
+        getSharedPreferences("settings", MODE_PRIVATE).edit()
+            .putString("backup_tree_uri", uri.toString())
+            .putString("backup_tree_name", backupTreeName)
+            .apply()
         render()
     }
 
@@ -1280,6 +1302,9 @@ class MainActivity : Activity() {
         dataCard.addView(dataActions)
         content.addView(dataCard)
 
+        content.addView(sectionLabel("备份与还原"))
+        content.addView(backupCard())
+
         content.addView(sectionLabel("关于"))
         val aboutCard = card(19)
         aboutCard.addView(text("ChooseUpdate ${BuildConfig.VERSION_NAME}", 15f, Palette.TEXT, true))
@@ -1336,6 +1361,89 @@ class MainActivity : Activity() {
         setPadding(0, dp(10), 0, 0)
         addView(weighted(text(label, 12f, Palette.MUTED), 1f))
         addView(text(value, 12f, Palette.TEXT, true))
+    }
+
+    private fun backupCard(): LinearLayout = card(19).apply {
+        addView(infoRow("备份目录", backupTreeName ?: "未选择"))
+        addView(
+            text(
+                "把当前隐藏名单、排除列表和国内商店选择写入目录；还原后点右上角保存生效。",
+                11f,
+                Palette.FAINT,
+            ).apply { setPadding(0, dp(8), 0, 0) },
+        )
+        val actions = horizontal().apply { setPadding(0, dp(14), 0, 0) }
+        actions.addView(
+            ghostButton(if (backupTreeUri == null) "选择目录" else "更换目录") {
+                chooseBackupDirectory()
+            },
+        )
+        if (backupTreeUri != null) {
+            actions.addView(ghostButton("备份") { createBackup() }.margin(dp(8), 0, 0, 0))
+            actions.addView(ghostButton("还原") { showRestorePicker() }.margin(dp(8), 0, 0, 0))
+        }
+        addView(actions)
+    }
+
+    private fun chooseBackupDirectory() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+            )
+        }
+        runCatching { startActivityForResult(intent, REQ_BACKUP_DIR) }.onFailure {
+            Toast.makeText(this, "无法打开目录选择器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun createBackup() {
+        if (busy) return
+        val tree = backupTreeUri ?: return
+        val name = runCatching { ConfigBackup.create(this, tree, config) }.getOrElse {
+            Toast.makeText(this, "备份失败：${it.message ?: "无法写入目录"}", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, "已备份：$name", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showRestorePicker() {
+        val tree = backupTreeUri ?: return
+        val files = runCatching { ConfigBackup.list(this, tree) }.getOrElse {
+            Toast.makeText(this, "读取备份目录失败：${it.message ?: "无权限"}", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (files.isEmpty()) {
+            Toast.makeText(this, "目录里没有 ChooseUpdate 备份", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = files.map { "${it.name}\n${formatTime(it.modifiedAt)}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("选择备份")
+            .setItems(labels) { _, which ->
+                val entry = files[which]
+                val restored = runCatching {
+                    ConfigStore.parse(ConfigBackup.read(this, entry.uri))
+                }.getOrElse {
+                    Toast.makeText(
+                        this,
+                        "还原失败：${it.message ?: "文件无法解析"}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    return@setItems
+                }
+                config = restored
+                dirty = true
+                loadCache()
+                refreshSaveButton()
+                val y = scroll.scrollY
+                render()
+                scroll.post { scroll.scrollTo(0, y) }
+                Toast.makeText(this, "已还原，点右上角保存修改", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun showJsonDialog() {
@@ -1659,4 +1767,8 @@ class MainActivity : Activity() {
     }
 
     private fun onUi(block: () -> Unit) = runOnUiThread(block)
+
+    private companion object {
+        const val REQ_BACKUP_DIR = 1001
+    }
 }
