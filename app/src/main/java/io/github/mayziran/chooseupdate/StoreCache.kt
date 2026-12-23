@@ -13,6 +13,8 @@ data class CachedApp(
     val playVersion: String,
     val installer: String,
     val system: Boolean,
+    val firstInstallTime: Long = 0L,
+    val lastUpdateTime: Long = 0L,
 )
 
 data class StoreCache(
@@ -51,6 +53,8 @@ object CacheStore {
                         playVersion = item.optString("playVersion"),
                         installer = item.optString("installer"),
                         system = item.optBoolean("system"),
+                        firstInstallTime = item.optLong("firstInstallTime"),
+                        lastUpdateTime = item.optLong("lastUpdateTime"),
                     )
                 }
             }
@@ -82,7 +86,9 @@ object CacheStore {
                     .put("officialVersion", app.officialVersion)
                     .put("playVersion", app.playVersion)
                     .put("installer", app.installer)
-                    .put("system", app.system),
+                    .put("system", app.system)
+                    .put("firstInstallTime", app.firstInstallTime)
+                    .put("lastUpdateTime", app.lastUpdateTime),
             )
         }
         root.put("apps", apps)

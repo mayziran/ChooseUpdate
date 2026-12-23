@@ -62,13 +62,13 @@ fun Context.text(
 
 fun Context.card(radiusDp: Int = 20): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
-    setPadding(dp(18), dp(16), dp(18), dp(16))
+    setPadding(dp(15), dp(13), dp(15), dp(13))
     background = roundedBackground(Palette.SURFACE, radiusDp, Palette.BORDER)
 }
 
 fun Context.sectionLabel(value: String): TextView = text(value, 12f, Palette.MUTED, true).apply {
     letterSpacing = 0.08f
-    setPadding(dp(4), dp(18), dp(4), dp(8))
+    setPadding(dp(4), dp(14), dp(4), dp(6))
 }
 
 fun Context.pill(
@@ -83,7 +83,7 @@ fun Context.pill(
     medium = true,
 ).apply {
     gravity = Gravity.CENTER
-    setPadding(dp(14), dp(8), dp(14), dp(8))
+    setPadding(dp(12), dp(7), dp(12), dp(7))
     val shape = roundedBackground(
         fill = if (selected) accent else Palette.SURFACE_2,
         radiusDp = 999,
@@ -98,7 +98,7 @@ fun Context.pill(
 fun Context.ghostButton(value: String, onClick: () -> Unit): TextView =
     text(value, 13f, Palette.TEXT, true).apply {
         gravity = Gravity.CENTER
-        setPadding(dp(14), dp(9), dp(14), dp(9))
+        setPadding(dp(12), dp(7), dp(12), dp(7))
         background = ripple(
             roundedBackground(Palette.SURFACE_2, 999, Palette.BORDER),
         )
@@ -110,14 +110,14 @@ fun Context.ghostButton(value: String, onClick: () -> Unit): TextView =
 fun Context.primaryButton(value: String, onClick: () -> Unit): TextView =
     text(value, 14f, Palette.BG, true).apply {
         gravity = Gravity.CENTER
-        setPadding(dp(18), dp(11), dp(18), dp(11))
+        setPadding(dp(16), dp(9), dp(16), dp(9))
         background = ripple(roundedBackground(Palette.ACCENT, 999))
         isClickable = true
         isFocusable = true
         setOnClickListener { onClick() }
     }
 
-fun Context.letterAvatar(label: String, packageName: String): TextView {
+fun Context.letterAvatar(label: String, packageName: String, sizeDp: Int = 38): TextView {
     val colors = intArrayOf(
         0xFF2B5F8A.toInt(),
         0xFF3D5A80.toInt(),
@@ -128,13 +128,13 @@ fun Context.letterAvatar(label: String, packageName: String): TextView {
     )
     val index = ((packageName.hashCode() and Int.MAX_VALUE) % colors.size)
     val first = label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
-    return text(first, 16f, Palette.TEXT, true).apply {
+    return text(first, sizeDp * 0.4f, Palette.TEXT, true).apply {
         gravity = Gravity.CENTER
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(colors[index])
         }
-        layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
     }
 }
 

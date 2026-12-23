@@ -11,6 +11,8 @@ data class InstalledApp(
     val isSystem: Boolean,
     val targetSdk: Int,
     val installer: String,
+    val firstInstallTime: Long,
+    val lastUpdateTime: Long,
 )
 
 object InstalledApps {
@@ -46,6 +48,8 @@ object InstalledApps {
                 isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
                 targetSdk = appInfo.targetSdkVersion,
                 installer = installer,
+                firstInstallTime = info.firstInstallTime,
+                lastUpdateTime = info.lastUpdateTime,
             )
         }
         val sorted = result.sortedBy { it.label.lowercase() }

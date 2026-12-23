@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
@@ -25,6 +26,7 @@ import android.widget.EditText
 import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -49,6 +51,12 @@ private enum class SourceFilter(val label: String) {
     EXCLUDED("排除"),
 }
 
+private enum class AppSort(val label: String) {
+    NAME("名称"),
+    INSTALLED("安装时间"),
+    UPDATED("更新时间"),
+}
+
 private data class ScanOutcome(
     val cache: StoreCache,
     val statusText: String,
@@ -62,8 +70,10 @@ class MainActivity : Activity() {
     private lateinit var saveButton: TextView
     private val tabViews = LinkedHashMap<MainTab, TextView>()
     private val filterChips = LinkedHashMap<SourceFilter, TextView>()
+    private val sortChips = LinkedHashMap<AppSort, TextView>()
 
     private var tab = MainTab.COMMON
+    private val appIconCache = HashMap<String, Drawable?>()
     private var config: UpdateConfig = UpdateConfig(
         OfficialStore.OPPO,
         emptySet(),
@@ -78,6 +88,7 @@ class MainActivity : Activity() {
     private var busy = false
     private var searchQuery = ""
     private var sourceFilter = SourceFilter.ALL
+    private var appSort = AppSort.NAME
     private var includeSystemApps = false
     private var playRegion = PlayRegions.system
     @Volatile
@@ -93,8 +104,11 @@ class MainActivity : Activity() {
         window.statusBarColor = Palette.BG
         window.navigationBarColor = Palette.BG
         config = ConfigStore.load(this)
-        includeSystemApps = getSharedPreferences("settings", MODE_PRIVATE)
-            .getBoolean("include_system", false)
+        val settings = getSharedPreferences("settings", MODE_PRIVATE)
+        includeSystemApps = settings.getBoolean("include_system", false)
+        appSort = runCatching {
+            AppSort.valueOf(settings.getString("app_sort", AppSort.NAME.name).orEmpty())
+        }.getOrDefault(AppSort.NAME)
         playRegion = PlayRegionStore.load(this)
         loadCache()
         buildUi()
@@ -108,12 +122,12 @@ class MainActivity : Activity() {
         }
 
         val top = horizontal()
-        top.setPadding(dp(20), dp(16), dp(20), dp(6))
+        top.setPadding(dp(16), dp(12), dp(16), dp(4))
         val titleCol = vertical()
-        titleCol.addView(text("ChooseUpdate", 27f, Palette.TEXT, true))
+        titleCol.addView(text("ChooseUpdate", 24f, Palette.TEXT, true))
         titleCol.addView(
-            text("Play × 官方商店 · 更新管家", 12f, Palette.MUTED).apply {
-                setPadding(0, dp(4), 0, 0)
+            text("Play × 官方商店 · 更新管家", 11f, Palette.MUTED).apply {
+                setPadding(0, dp(3), 0, 0)
             },
         )
         top.addView(weighted(titleCol, 1f))
@@ -121,7 +135,7 @@ class MainActivity : Activity() {
         top.addView(saveButton)
 
         tabRow = horizontal()
-        tabRow.setPadding(dp(16), dp(2), dp(16), dp(10))
+        tabRow.setPadding(dp(14), dp(0), dp(14), dp(8))
         for (item in MainTab.entries) {
             val chip = pill(item.label, item == tab) { switchTab(item) }
             chip.layoutParams = LinearLayout.LayoutParams(
@@ -138,7 +152,7 @@ class MainActivity : Activity() {
             overScrollMode = View.OVER_SCROLL_NEVER
         }
         content = vertical()
-        content.setPadding(dp(20), dp(2), dp(20), dp(40))
+        content.setPadding(dp(16), dp(0), dp(16), dp(28))
         scroll.addView(content)
 
         saveHint = text(
@@ -148,7 +162,7 @@ class MainActivity : Activity() {
             true,
         ).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(16), dp(9), dp(16), dp(9))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             background = ripple(roundedBackground(Palette.ACCENT_DARK, 12, Palette.ACCENT))
             isClickable = true
             isFocusable = true
@@ -234,12 +248,13 @@ class MainActivity : Activity() {
 
     private fun renderCommon() {
         content.addView(heroCard())
-        content.addView(space(12))
-        content.addView(searchCard())
         content.addView(space(10))
+        content.addView(searchCard())
+        content.addView(space(8))
         content.addView(filterRow())
+        content.addView(sortRow())
         commonCountLine = text("", 12f, Palette.MUTED).apply {
-            setPadding(dp(4), dp(12), dp(4), dp(8))
+            setPadding(dp(4), dp(8), dp(4), dp(6))
         }
         content.addView(commonCountLine)
         commonListContainer = vertical()
@@ -248,17 +263,17 @@ class MainActivity : Activity() {
     }
 
     private fun heroCard(): LinearLayout {
-        val card = card(23)
+        val card = card(21)
         val top = horizontal()
         val storeCol = vertical()
         storeCol.addView(text("官方商店", 10f, Palette.MUTED, true).apply { letterSpacing = 0.08f })
-        storeCol.addView(text(config.officialStore.label, 18f, Palette.TEXT, true))
+        storeCol.addView(text(config.officialStore.label, 17f, Palette.TEXT, true))
         top.addView(weighted(storeCol, 1f))
         top.addView(pill("更改", false) { switchTab(MainTab.SETTINGS) })
         card.addView(top)
 
         val stats = horizontal()
-        stats.setPadding(0, dp(18), 0, dp(4))
+        stats.setPadding(0, dp(14), 0, dp(2))
         val activeCommon = commonApps.count { !config.isExcluded(it.packageName) }
         stats.addView(statCell(activeCommon.toString(), "共有应用"))
         stats.addView(statCell(config.hiddenFromPlay.size.toString(), "隐藏 Play"))
@@ -266,7 +281,7 @@ class MainActivity : Activity() {
         card.addView(stats)
 
         val actions = horizontal()
-        actions.setPadding(0, dp(14), 0, 0)
+        actions.setPadding(0, dp(12), 0, 0)
         val check = primaryButton(if (cache == null) "开始检测" else "检查更新") {
             startDetection(full = cache == null)
         }
@@ -284,7 +299,7 @@ class MainActivity : Activity() {
             11f,
             Palette.MUTED,
         ).apply {
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         }
         card.addView(statusLine)
 
@@ -297,7 +312,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(3),
-            ).apply { topMargin = dp(10) }
+            ).apply { topMargin = dp(8) }
         }
         card.addView(progressBar)
         return card
@@ -317,18 +332,18 @@ class MainActivity : Activity() {
 
     private fun searchCard(): LinearLayout {
         val card = horizontal()
-        card.setPadding(dp(14), dp(5), dp(14), dp(5))
+        card.setPadding(dp(12), dp(3), dp(12), dp(3))
         card.background = roundedBackground(Palette.SURFACE, 16, Palette.BORDER)
         val editor = EditText(this).apply {
             hint = "搜索应用名或包名"
-            textSize = 14f
+            textSize = 13f
             setTextColor(Palette.TEXT)
             setHintTextColor(Palette.FAINT)
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             background = null
-            setPadding(0, dp(8), 0, dp(8))
+            setPadding(0, dp(7), 0, dp(7))
             setText(searchQuery)
             setSelection(text.length)
         }
@@ -364,8 +379,8 @@ class MainActivity : Activity() {
                 refreshFilterChips()
                 renderCommonList()
             }
-            chip.textSize = 12f
-            chip.setPadding(dp(12), dp(6), dp(12), dp(6))
+            chip.textSize = 11f
+            chip.setPadding(dp(10), dp(5), dp(10), dp(5))
             chip.layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -399,6 +414,65 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun sortRow(): LinearLayout {
+        sortChips.clear()
+        val row = horizontal()
+        row.setPadding(0, dp(8), 0, 0)
+        row.addView(
+            text("排序", 11f, Palette.FAINT, true).apply {
+                setPadding(0, 0, dp(8), 0)
+            },
+        )
+        for (item in AppSort.entries) {
+            val chip = pill(item.label, item == appSort) { setSort(item) }
+            chip.textSize = 11f
+            chip.setPadding(dp(10), dp(5), dp(10), dp(5))
+            chip.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(6) }
+            sortChips[item] = chip
+            row.addView(chip)
+        }
+        return row
+    }
+
+    private fun refreshSortChips() {
+        for ((item, view) in sortChips) {
+            val selected = item == appSort
+            view.setTextColor(if (selected) Palette.BG else Palette.MUTED)
+            view.background = ripple(
+                roundedBackground(
+                    if (selected) Palette.ACCENT else Palette.SURFACE_2,
+                    999,
+                    if (selected) null else Palette.BORDER,
+                ),
+            )
+        }
+    }
+
+    private fun setSort(value: AppSort) {
+        if (appSort == value) return
+        appSort = value
+        getSharedPreferences("settings", MODE_PRIVATE).edit()
+            .putString("app_sort", value.name)
+            .apply()
+        refreshSortChips()
+        renderCommonList()
+    }
+
+    private fun sortApps(apps: List<CachedApp>): List<CachedApp> = when (appSort) {
+        AppSort.NAME -> apps.sortedBy { it.label.lowercase() }
+        AppSort.INSTALLED -> apps.sortedWith(
+            compareByDescending<CachedApp> { it.firstInstallTime }
+                .thenBy { it.label.lowercase() },
+        )
+        AppSort.UPDATED -> apps.sortedWith(
+            compareByDescending<CachedApp> { it.lastUpdateTime }
+                .thenBy { it.label.lowercase() },
+        )
+    }
+
     private fun renderCommonList() {
         val container = commonListContainer ?: return
         container.removeAllViews()
@@ -408,7 +482,7 @@ class MainActivity : Activity() {
                 app.label.lowercase().contains(query) ||
                 app.packageName.lowercase().contains(query)
             matchesQuery && matchesFilter(app)
-        }.sortedBy { it.label.lowercase() }
+        }.let(::sortApps)
 
         val activeCommon = commonApps.count { !config.isExcluded(it.packageName) }
         val excludedCount = commonApps.size - activeCommon
@@ -437,7 +511,7 @@ class MainActivity : Activity() {
         }
         for (app in filtered) {
             container.addView(appCard(app))
-            container.addView(space(10))
+            container.addView(space(8))
         }
     }
 
@@ -457,14 +531,14 @@ class MainActivity : Activity() {
     }
 
     private fun appCard(app: CachedApp): LinearLayout {
-        val card = card(19)
+        val card = card(17)
         val source = config.sourceFor(app.packageName)
         val header = horizontal()
-        header.addView(letterAvatar(app.label, app.packageName))
-        val nameCol = vertical().apply { setPadding(dp(12), 0, dp(8), 0) }
-        nameCol.addView(text(app.label, 16f, Palette.TEXT, true))
-        nameCol.addView(text(app.packageName, 10f, Palette.FAINT).apply {
-            setPadding(0, dp(4), 0, 0)
+        header.addView(appIcon(app.packageName, app.label))
+        val nameCol = vertical().apply { setPadding(dp(10), 0, dp(8), 0) }
+        nameCol.addView(text(app.label, 15f, Palette.TEXT, true))
+        nameCol.addView(text(app.packageName, 9.5f, Palette.FAINT).apply {
+            setPadding(0, dp(3), 0, 0)
         })
         header.addView(weighted(nameCol, 1f))
         if (app.system) {
@@ -491,7 +565,7 @@ class MainActivity : Activity() {
         card.addView(header)
 
         val versions = horizontal()
-        versions.setPadding(0, dp(4), 0, 0)
+        versions.setPadding(0, dp(2), 0, 0)
         versions.addView(versionCell("已装", app.installedVersion, Palette.TEXT))
         versions.addView(versionCell("Play", app.playVersion.ifBlank { "未公开" }, Palette.PLAY))
         versions.addView(
@@ -503,19 +577,33 @@ class MainActivity : Activity() {
         )
         card.addView(versions)
 
-        val installRow = horizontal().apply { setPadding(0, dp(12), 0, 0) }
-        installRow.addView(text("安装来源  ", 11f, Palette.MUTED))
+        val installRow = horizontal().apply { setPadding(0, dp(9), 0, 0) }
+        installRow.addView(text("安装来源  ", 10f, Palette.MUTED))
         installRow.addView(
-            text(OfficialStore.labelForInstaller(app.installer), 11f, Palette.TEXT, true),
+            text(OfficialStore.labelForInstaller(app.installer), 10f, Palette.TEXT, true),
         )
+        val sortTime = if (appSort == AppSort.INSTALLED) app.firstInstallTime else app.lastUpdateTime
+        if (sortTime > 0L) {
+            installRow.addView(
+                text(
+                    "  ·  ${if (appSort == AppSort.INSTALLED) "安装" else "更新"} ${formatDate(sortTime)}",
+                    10f,
+                    Palette.FAINT,
+                ),
+            )
+        }
         card.addView(installRow)
 
-        val sourceBlock = vertical().apply { setPadding(0, dp(12), 0, 0) }
+        val sourceBlock = vertical().apply { setPadding(0, dp(9), 0, 0) }
         if (config.isExcluded(app.packageName)) {
             sourceBlock.addView(text("已排除，不参与更新来源设置", 11f, Palette.WARN, true))
         } else {
-            sourceBlock.addView(text("更新来源", 11f, Palette.MUTED, true))
-            val sourceRow = horizontal().apply { setPadding(0, dp(6), 0, 0) }
+            val sourceRow = horizontal().apply { setPadding(0, dp(5), 0, 0) }
+            sourceRow.addView(
+                text("更新来源：", 10f, Palette.MUTED, true).apply {
+                    setPadding(0, 0, dp(6), 0)
+                },
+            )
             sourceRow.addView(sourcePill("Play", source == UpdateSource.PLAY, Palette.PLAY) {
                 updateSource(app, UpdateSource.PLAY)
             })
@@ -543,17 +631,22 @@ class MainActivity : Activity() {
         }
         card.addView(sourceBlock)
 
-        val actionRow = horizontal().apply { setPadding(0, dp(13), 0, 0) }
-        actionRow.addView(ghostButton("Play 商店") { openPlay(app.packageName) })
+        val actionRow = horizontal().apply { setPadding(0, dp(10), 0, 0) }
         actionRow.addView(
-            ghostButton("${config.officialStore.shortLabel} 商店") {
+            text("跳转商店：", 10f, Palette.FAINT, true).apply {
+                setPadding(0, 0, dp(6), 0)
+            },
+        )
+        actionRow.addView(compactButton("Play 商店") { openPlay(app.packageName) })
+        actionRow.addView(
+            compactButton("${config.officialStore.shortLabel} 商店") {
                 openOfficial(app.packageName, app.label, config.officialStore)
-            }.margin(dp(8), 0, 0, 0),
+            }.margin(dp(6), 0, 0, 0),
         )
         actionRow.addView(
-            ghostButton(if (config.isExcluded(app.packageName)) "恢复" else "排除") {
+            compactButton(if (config.isExcluded(app.packageName)) "恢复" else "排除") {
                 updateExcluded(app.packageName, !config.isExcluded(app.packageName))
-            }.margin(dp(8), 0, 0, 0),
+            }.margin(dp(20), 0, 0, 0),
         )
         card.addView(
             HorizontalScrollView(this).apply {
@@ -572,16 +665,39 @@ class MainActivity : Activity() {
 
     private fun sourcePill(value: String, selected: Boolean, color: Int, onClick: () -> Unit): TextView =
         pill(value, selected, color, onClick).apply {
-            textSize = 12f
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            textSize = 11f
+            setPadding(dp(10), dp(5), dp(10), dp(5))
         }
+
+    private fun compactButton(value: String, onClick: () -> Unit): TextView =
+        ghostButton(value, onClick).apply {
+            textSize = 11f
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+        }
+
+    private fun appIcon(packageName: String, label: String, sizeDp: Int = 38): View {
+        val icon = if (appIconCache.containsKey(packageName)) {
+            appIconCache[packageName]
+        } else {
+            runCatching { packageManager.getApplicationIcon(packageName) }
+                .getOrNull()
+                .also { appIconCache[packageName] = it }
+        }
+        if (icon == null) return letterAvatar(label, packageName, sizeDp)
+        return ImageView(this).apply {
+            setImageDrawable(icon)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = label
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        }
+    }
 
     private fun versionCell(label: String, value: String, color: Int): LinearLayout = vertical().apply {
         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        setPadding(0, dp(12), 0, 0)
+        setPadding(0, dp(9), 0, 0)
         addView(text(label, 10f, Palette.MUTED, true))
-        addView(text(value.ifBlank { "—" }, 13f, color, true).apply {
-            setPadding(0, dp(3), 0, 0)
+        addView(text(value.ifBlank { "—" }, 12f, color, true).apply {
+            setPadding(0, dp(2), 0, 0)
         })
     }
 
@@ -743,6 +859,10 @@ class MainActivity : Activity() {
                     setPadding(0, dp(4), 0, 0)
                 })
             }
+            row.addView(
+                appIcon(packageName, labelFor(packageName), 30)
+                    .margin(0, 0, dp(9), 0),
+            )
             row.addView(weighted(info, 1f))
             row.addView(
                 pill("移除", false) {
@@ -861,6 +981,10 @@ class MainActivity : Activity() {
                 info.addView(text(app.packageName, 10f, Palette.FAINT).apply {
                     setPadding(0, dp(2), 0, 0)
                 })
+                row.addView(
+                    appIcon(app.packageName, app.label, 30)
+                        .margin(0, 0, dp(8), 0),
+                )
                 row.addView(weighted(info, 1f))
                 row.addView(
                     pill("添加", true) {
@@ -1298,6 +1422,8 @@ class MainActivity : Activity() {
                 installedVersion = local.versionName,
                 installer = local.installer,
                 system = local.isSystem,
+                firstInstallTime = local.firstInstallTime,
+                lastUpdateTime = local.lastUpdateTime,
             )
         }.toMutableList()
 
@@ -1376,6 +1502,8 @@ class MainActivity : Activity() {
                     playVersion = play.version,
                     installer = local?.installer.orEmpty(),
                     system = local?.isSystem == true,
+                    firstInstallTime = local?.firstInstallTime ?: 0L,
+                    lastUpdateTime = local?.lastUpdateTime ?: 0L,
                 )
             }
             .sortedBy { it.label.lowercase() }
@@ -1393,6 +1521,13 @@ class MainActivity : Activity() {
             progressBar?.progress = current
         }
     }
+
+    private fun formatDate(timestamp: Long): String =
+        if (timestamp <= 0L) {
+            "未知"
+        } else {
+            SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(timestamp))
+        }
 
     private fun formatTime(timestamp: Long): String =
         if (timestamp <= 0L) {
