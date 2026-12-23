@@ -1151,10 +1151,17 @@ class MainActivity : Activity() {
         regionInfo.addView(text(playRegion.label, 15f, Palette.TEXT, true))
         regionInfo.addView(
             text(
-                "只改 locale 的国家，语言跟随系统，与 Aurora Store 默认一致；切换后点击「完整检测」刷新版本。",
+                "只影响查询 Google Play 时使用的国家/地区，不会修改系统区域或语言。",
                 12f,
                 Palette.MUTED,
             ).apply { setPadding(0, dp(6), 0, 0) },
+        )
+        regionInfo.addView(
+            text(
+                "查询语言跟随系统；切换后点「完整检测」重新获取版本。",
+                12f,
+                Palette.MUTED,
+            ).apply { setPadding(0, dp(2), 0, 0) },
         )
         regionRow.addView(weighted(regionInfo, 1f))
         regionRow.addView(pill("选择", true) { showRegionPicker() })
